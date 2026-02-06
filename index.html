@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Shopify 多品牌订单归因</title>
+
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.7.14/dist/vue.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/element-ui/lib/theme-chalk/index.css">
+    <script src="https://unpkg.com/element-ui/lib/index.js"></script>
+
+    <style>
+        html,
+        body {
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            background-color: #f0f6ff;
+            font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+        }
+
+        #app {
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        .app-container {
+            max-width: 1600px;
+            margin: 0 auto;
+            width: 100%;
+        }
+
+        .el-card {
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        .header-title {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .tab-content-wrapper {
+            padding: 10px 0;
+            min-height: 250px;
+            max-height: 380px;
+            overflow-y: auto;
+        }
+
+        .upload-area {
+            border: 1px dashed #d9d9d9;
+            border-radius: 6px;
+            padding: 30px 15px;
+            text-align: center;
+            background: #fafafa;
+            transition: all .3s;
+        }
+
+        .upload-area:hover {
+            border-color: #409EFF;
+            background: #f5f7fa;
+        }
+
+        .file-info {
+            margin: 10px 0;
+            font-size: 13px;
+            color: #409EFF;
+            word-break: break-all;
+        }
+
+        .middle-path-text {
+            white-space: pre-line;
+            line-height: 1.5;
+            font-size: 12px;
+            color: #555;
+            word-break: break-all;
+        }
+
+        .path-tag-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+
+        .history-item {
+            border-bottom: 1px solid #ebeef5;
+            padding: 12px 0;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .history-item:last-child {
+            border-bottom: none;
+        }
+
+        .history-info {
+            font-size: 13px;
+            color: #333;
+            font-weight: bold;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .history-meta {
+            font-size: 11px;
+            color: #909399;
+            display: flex;
+            justify-content: space-between;
+        }
+
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            background: #ccc;
+            border-radius: 3px;
+        }
+
+        /* 特效部分 */
+        .click-text {
+            position: fixed;
+            z-index: 10000;
+            font-weight: bold;
+            user-select: none;
+            pointer-events: none;
+            animation: floatUp 1.2s ease-out forwards;
+        }
+
+        .trail-dot {
+            position: fixed;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 9999;
+            animation: fadeOut 0.6s forwards;
+        }
+
+        .snowflake {
+            position: fixed;
+            top: -20px;
+            color: #ffffff;
+            user-select: none;
+            pointer-events: none;
+            z-index: 9998;
+            filter: drop-shadow(0 0 2px #adc6ff);
+            animation: fall linear forwards;
+            font-family: Arial, sans-serif;
+        }
+
+        @keyframes floatUp {
+            0% {
+                transform: translateY(0);
+                opacity: 1;
+            }
+
+            100% {
+                transform: translateY(-100px);
+                opacity: 0;
+            }
+        }
+
+        @keyframes fadeOut {
+            0% {
+                opacity: 1;
+                transform: scale(1);
+            }
+
+            100% {
+                opacity: 0;
+                transform: scale(0.2);
+            }
+        }
+
+        @keyframes fall {
+            0% {
+                transform: translateY(0) rotate(0deg);
+            }
+
+            100% {
+                transform: translateY(110vh) rotate(360deg);
+            }
+        }
+
+        .effect-control-bar {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            z-index: 10001;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 8px 15px;
+            border-radius: 30px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.15);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            backdrop-filter: blur(10px);
+        }
+
+        .lock-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255, 255, 255, 0.95);
+            z-index: 9999;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(5px);
+        }
+
+        ::v-deep .journey-dialog .el-dialog__body {
+            padding: 10px 20px 20px;
+            display: flex;
+            flex-direction: column;
+            /* 关键：防止弹窗超出屏幕，如果不需要可以去掉，这里是为了配合 overflow */
+            max-height: 85vh;
+        }
+
+        /* 固定区域样式微调 */
+        .fixed-header-area {
+            flex-shrink: 0;
+            /* 防止头部被压缩 */
+            margin-bottom: 10px;
+        }
+
+        .custom-divider {
+            margin: 15px 0;
+        }
+
+        /* ★★★ 核心改动：滚动区域样式 ★★★ */
+        .timeline-scroll-area {
+            flex: 1;
+            /* 占据剩余空间 */
+            overflow-y: auto;
+            /* 开启垂直滚动 */
+            overflow-x: hidden;
+            padding-right: 10px;
+            /* 给滚动条留点位置，防止挡住内容 */
+            padding-left: 5px;
+            /* 左侧留点空隙给时间轴圆点 */
+
+            /* 设置一个最大高度，或者使用 flex 自适应 */
+            min-height: 300px;
+            max-height: 60vh;
+            /* 这里的 60vh 决定了时间轴区域的高度 */
+
+            /* 美化滚动条 (Chrome/Safari) */
+            scrollbar-width: thin;
+            scrollbar-color: #c1c1c1 #f1f1f1;
+        }
+
+        /* Webkit 滚动条美化 */
+        .timeline-scroll-area::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .timeline-scroll-area::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+
+        .timeline-scroll-area::-webkit-scrollbar-thumb {
+            background: #c1c1c1;
+            border-radius: 4px;
+        }
+
+        .timeline-scroll-area::-webkit-scrollbar-thumb:hover {
+            background: #a8a8a8;
+        }
+
+        /* --- 以下是你之前的样式，保持不变 --- */
+        .journey-summary {
+            display: flex;
+            justify-content: space-around;
+            text-align: center;
+            margin-bottom: 15px;
+            /* 稍微减小间距 */
+            background-color: #f8fcfb;
+            padding: 15px 0;
+            border-radius: 8px;
+        }
+
+        .summary-item .label {
+            font-size: 18px;
+            font-weight: bold;
+            color: #008a5e;
+            /* 墨绿色 */
+            margin-bottom: 5px;
+        }
+
+        .summary-item .sub {
+            font-size: 12px;
+            color: #666;
+        }
+
+        /* 面包屑样式 */
+        .journey-breadcrumb {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            padding: 0 10px;
+        }
+
+        .crumb-label {
+            font-size: 12px;
+            color: #999;
+            margin-right: 10px;
+        }
+
+        .crumb-list {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+
+        .el-icon-right {
+            color: #ccc;
+            font-size: 12px;
+            margin: 0 2px;
+        }
+
+        /* === 核心：卡片样式还原 === */
+        .journey-card {
+            border: 1px solid #e4e7ed;
+            border-radius: 4px;
+            padding: 15px;
+            background-color: #fff;
+            box-shadow: 0 2px 12px 0 rgba(0, 0, 0, 0.05);
+        }
+
+        .card-row {
+            margin-bottom: 8px;
+            font-size: 13px;
+            display: flex;
+            line-height: 1.5;
+        }
+
+        .row-label {
+            color: #333;
+            font-weight: bold;
+            flex-shrink: 0;
+        }
+
+        .row-value {
+            color: #606266;
+            word-break: break-all;
+            /* 防止长链接撑破 */
+        }
+
+        /* 绿色高亮 Source */
+        .source-highlight {
+            color: #008a5e;
+            /* 截图中的绿色 */
+            font-weight: bold;
+        }
+
+        /* 蓝色链接 */
+        .link-text {
+            color: #409eff;
+            text-decoration: none;
+        }
+
+        .link-text:hover {
+            text-decoration: underline;
+        }
+
+        /* 底部 Tag 区域 */
+        .card-tags {
+            margin-top: 15px;
+            padding-top: 10px;
+            border-top: 1px dashed #eee;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        /* 仿截图的灰色圆角 Tag */
+        .mini-tag {
+            background-color: #f4f4f5;
+            border: 1px solid #e9e9eb;
+            color: #909399;
+            font-size: 12px;
+            padding: 2px 8px;
+            border-radius: 4px;
+        }
+
+        .mini-tag b {
+            color: #333;
+            /* 值的颜色深一点 */
+        }
+    </style>
+</head>
+
+<body>
+    <div id="app">
+
+        <template>
+            <div class="app-container">
+                <el-row :gutter="20">
+                    <el-col :xs="24" :sm="24" :md="8" :lg="6">
+                        <el-card shadow="hover">
+                            <div slot="header" class="header-title">
+                                <i class="el-icon-setting" style="font-size: 20px; color: #409EFF;"></i>
+                                <span style="font-weight: bold;">控制面板</span>
+                                <!-- <el-button type="text" style="margin-left: auto; color: #909399;"
+                                    icon="el-icon-switch-button" @click="logout">退出</el-button> -->
+                            </div>
+
+                            <div style="margin-bottom: 20px; border-bottom: 1px solid #ebeef5;">
+                                <p style="font-size: 13px; color: #606266; margin-bottom: 5px; margin-top: 10px;">
+                                    <i class="el-icon-office-building" style="color: #409eff"></i> 品牌 (Brand)
+                                </p>
+                                <el-select v-model="selectedBrandCode" placeholder="请选择品牌" style="width: 100%;"
+                                    size="medium" @change="handleBrandChange">
+                                    <el-option v-for="b in brandData" :key="b.code" :label="b.name"
+                                        :value="b.code"></el-option>
+                                </el-select>
+
+                                <p style="font-size: 13px; color: #606266; margin-bottom: 5px; margin-top: 10px;">
+                                    <i class="el-icon-s-shop" style="color: #409eff"></i> 站点 (Site)
+                                </p>
+                                <el-select v-model="selectedStore" placeholder="请选择具体站点" style="width: 100%;"
+                                    size="medium" :disabled="!selectedBrandCode">
+                                    <el-option v-for="s in currentSiteOptions" :key="s.value" :label="s.label"
+                                        :value="s.value"></el-option>
+                                </el-select>
+                            </div>
+                            <el-tabs v-model="activeTab" type="border-card">
+                                <el-tab-pane label="CSV 导入" name="schemeA">
+                                    <div class="tab-content-wrapper">
+                                        <div class="upload-area">
+                                            <template v-if="!selectedFile">
+                                                <i class="el-icon-upload"
+                                                    style="font-size: 40px; color: #C0C4CC; margin-bottom: 10px;"></i>
+                                                <p style="font-size: 13px; color: #666;">导入包含 ID 列的 CSV</p>
+                                                <input type="file" id="csvFile" accept=".csv" @change="handleFileChange"
+                                                    style="display: none" ref="fileInput">
+                                                <el-button size="small" type="primary" plain
+                                                    @click="$refs.fileInput.click()">选择文件</el-button>
+                                            </template>
+                                            <template v-else>
+                                                <i class="el-icon-circle-check"
+                                                    style="font-size: 40px; color: #67C23A; margin-bottom: 10px;"></i>
+                                                <div class="file-info">{{ fileName }}</div>
+                                                <el-button type="text" size="mini" icon="el-icon-delete"
+                                                    style="color: #F56C6C;" @click="clearFile">重选</el-button>
+                                            </template>
+                                        </div>
+                                        <p style="font-size: 12px; color: #909399; margin-top: 15px;">* 请确保文件表头有一列名为
+                                            "id"</p>
+                                    </div>
+                                </el-tab-pane>
+                                <el-tab-pane label="手动输入" name="schemeB">
+                                    <div class="tab-content-wrapper">
+                                        <el-input type="textarea" :rows="12" v-model="manualIds"
+                                            placeholder="每行一个订单号 或 订单ID"></el-input>
+                                    </div>
+                                </el-tab-pane>
+                                <el-tab-pane name="schemeHistory" label="历史记录">
+                                    <div class="tab-content-wrapper">
+                                        <div v-if="historyList.length===0"
+                                            style="text-align: center;color:#999;margin-top:50px">暂无记录</div>
+                                        <div v-else v-for="(item, i) in historyList" :key="i" class="history-item">
+                                            <div class="history-info">{{ item.fileName }}</div>
+                                            <div class="history-meta"><span>{{ item.ids.length }} 条 · {{ item.storeLabel
+                                                    }}</span><span>{{ item.time }}</span></div>
+                                            <el-button size="mini" type="primary" plain
+                                                @click="applyHistory(item)">填入</el-button>
+                                        </div>
+                                    </div>
+                                </el-tab-pane>
+                            </el-tabs>
+
+                            <div style="margin-top: 20px;">
+                                <el-button type="primary" :loading="loading" style="width: 100%; height: 45px;"
+                                    icon="el-icon-video-play" @click="handleStart">执行查询</el-button>
+                                <el-button v-if="allData.length > 0" type="success"
+                                    style="width: 100%; margin: 10px 0 0 0;" icon="el-icon-download"
+                                    @click="exportExcel">导出 Excel</el-button>
+                            </div>
+                        </el-card>
+
+                        <el-card v-if="loading || (progress > 0 && progress < 100)">
+                            <div style="margin-bottom: 10px; font-size: 13px; color: #606266;"><i
+                                    class="el-icon-loading"></i> {{ statusText }}</div>
+                            <el-progress :text-inside="true" :stroke-width="18" :percentage="progress"
+                                color="#008060"></el-progress>
+                        </el-card>
+                    </el-col>
+
+                    <el-col :xs="24" :sm="24" :md="16" :lg="18">
+                        <el-card>
+                            <div slot="header"
+                                style="display: flex; justify-content: space-between; align-items: center;">
+                                <div>
+                                    <i class="el-icon-s-data" style="font-size: 20px; color: #E6A23C;"></i>
+                                    <span style="font-weight: bold;">数据列表 ({{ filteredData.length }})</span>
+                                </div>
+                                <el-input v-model="searchQuery" placeholder="搜索订单号..." size="small"
+                                    style="width: 200px;" clearable></el-input>
+                            </div>
+                            <el-table :data="pagedData" stripe border height="calc(100vh - 220px)" v-loading="loading">
+                                <el-table-column prop="name" label="订单号" width="120" align="center" fixed>
+                                    <template slot-scope="scope"><el-tag size="small" effect="plain"
+                                            style="font-weight: bold;">{{ scope.row.name }}</el-tag></template>
+                                </el-table-column>
+                                <el-table-column label="金额" width="100" align="center">
+                                    <template slot-scope="scope"><span
+                                            style="color: #F56C6C; font-weight: bold;">{{getCurrency}}{{
+                                            scope.row.amount }}</span></template>
+                                </el-table-column>
+                                <el-table-column label="起止路径" width="120">
+                                    <template slot-scope="scope">
+                                        <div class="path-tag-group">
+                                            <div><el-tag size="mini" type="success">首</el-tag> {{
+                                                scope.row.firstTouch.source
+                                                || '无' }}</div>
+                                            <div><el-tag size="mini" type="warning">末</el-tag> {{
+                                                scope.row.lastTouch.source ||
+                                                '无' }}</div>
+                                        </div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="中间轨迹次数" width="120" align="center">
+                                    <template slot-scope="scope">
+                                        <div class="middle-path-text">
+                                            {{ scope.row.journey.length }}
+                                        </div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="中间轨迹详情">
+                                    <template slot-scope="scope">
+                                        <div class="middle-path-text">
+                                            {{ getMiddleDetail(scope.row.journey) }}
+                                        </div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="操作" width="50" align="center">
+                                    <template slot-scope="scope">
+                                        <el-button size="mini" type="text" @click="openJourneyDialog(scope.row)">
+                                            查看
+                                            </el->
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+                            <div class="pagination-container">
+                                <el-pagination @size-change="handleSizeChange" @current-change="handleCurrentChange"
+                                    :current-page="currentPage" :page-sizes="[50, 100, 200]" :page-size="pageSize"
+                                    layout="total, prev, pager, next" :total="filteredData.length"></el-pagination>
+                            </div>
+                        </el-card>
+                    </el-col>
+                </el-row>
+            </div>
+
+            <el-dialog title="访问历史详情 (Customer Journey)" :visible.sync="dialogVisible" width="800px"
+                custom-class="journey-dialog" :top="'5vh'">
+                <div class="fixed-header-area">
+                    <div class="journey-summary" v-if="currentOrder">
+                        <div class="summary-item">
+                            <div class="label">{{ currentOrder.name }}</div>
+                            <div class="sub">订单号</div>
+                        </div>
+                        <div class="summary-item">
+                            <div class="label">{{ fullJourneyList.length }}</div>
+                            <div class="sub">总访问次数</div>
+                        </div>
+                    </div>
+
+                    <div class="journey-breadcrumb">
+                        <div class="crumb-label">完整路径:</div>
+                        <div class="crumb-list">
+                            <span v-for="(step, index) in fullJourneyList" :key="'crumb-'+index">
+                                <el-tag size="mini" :type="getStepType(step.source)" effect="plain">
+                                    {{ step.source || 'Direct' }}
+                                </el-tag>
+                                <i v-if="index < fullJourneyList.length - 1" class="el-icon-right"></i>
+                            </span>
+                        </div>
+                    </div>
+
+                    <el-divider class="custom-divider"></el-divider>
+                </div>
+
+                <div class="timeline-scroll-area">
+                    <el-timeline>
+                        <el-timeline-item v-for="(item, index) in fullJourneyList" :key="index" :color="'#0bbd87'"
+                            :timestamp="`第 ${index + 1} 次访问`" placement="top">
+                            <div class="journey-card">
+                                <div class="card-row">
+                                    <span class="row-label">UTM Source:</span>
+                                    <span class="row-value source-highlight">{{ item.source || '-' }}</span>
+                                </div>
+
+                                <div class="card-row">
+                                    <span class="row-label">渠道类型:</span>
+                                    <span class="row-value">{{ item.type || 'unknown' }}</span>
+                                </div>
+
+                                <div class="card-row">
+                                    <span class="row-label">落地页面:</span>
+                                    <a :href="item.landingPage" target="_blank" class="row-value link-text">
+                                        {{ item.landingPage || '/' }}
+                                    </a>
+                                </div>
+
+                                <div class="card-tags">
+                                    <span class="mini-tag" v-if="item.source">source: <b>{{ item.source }}</b></span>
+                                    <span class="mini-tag" v-if="item.medium">medium: <b>{{ item.medium }}</b></span>
+                                    <span class="mini-tag" v-if="item.campaign">campaign: <b>{{ item.campaign
+                                            }}</b></span>
+                                    <span class="mini-tag" v-if="item.content">content: <b>{{ item.content }}</b></span>
+                                    <span class="mini-tag" v-if="item.term">term: <b>{{ item.term }}</b></span>
+                                </div>
+                            </div>
+                        </el-timeline-item>
+                    </el-timeline>
+                </div>
+            </el-dialog>
+        </template>
+
+        <div class="effect-control-bar">
+            <el-switch v-model="showEffects" active-color="#409EFF" @change="handleToggleEffects"></el-switch>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'https://vercel-ochre-pi-84.vercel.app/api/batch-get-journey';
+        const HISTORY_KEY = 'SHOPIFY_IMPORT_HISTORY';
+
+        new Vue({
+            el: '#app',
+            data() {
+                return {
+                    activeTab: 'schemeA',
+                    manualIds: '',
+                    fileName: '',
+                    selectedFile: null,
+                    loading: false,
+                    allData: [],
+                    searchQuery: '',
+                    currentPage: 1,
+                    pageSize: 50,
+                    progress: 0,
+                    statusText: '',
+                    showEffects: false,
+                    historyList: [],
+                    words: ["客户第一", "团队协作", "拥抱变化", "追求卓越", "诚实正直", "感恩万物"],
+                    wordIndex: 0,
+                    snowTimer: null,
+
+                    selectedBrandCode: '',
+                    selectedStore: '',
+                    dialogVisible: false,
+                    currentOrder: null, // 当前选中的行数据
+                    fullJourneyList: [], // 合并后的完整路径数组
+                    // 品牌与站点的层级数据
+                    brandData: [
+                        {
+                            name: 'KM',
+                            code: 'KM',
+                            sites: [
+                                { label: 'US', value: 'km_us_store' },
+                                { label: 'CA', value: 'km_ca_store' },
+                                { label: 'JP', value: 'km_jp_store' },
+                                { label: 'DE', value: 'km_de_store' }
+                            ]
+                        },
+                        {
+                            name: 'BV',
+                            code: 'BV',
+                            sites: [
+                                { label: 'TEST', value: 'TEST' },
+                            ]
+                        },
+                        {
+                            name: 'JT',
+                            code: 'JT',
+                            sites: [
+                                { label: 'TEST', value: 'TEST' },
+                            ]
+                        },
+                        {
+                            name: 'MY',
+                            code: 'MY',
+                            sites: [
+                                { label: 'TEST', value: 'TEST' },
+                            ]
+                        }
+                    ]
+                }
+            },
+            computed: {
+                filteredData() { return this.searchQuery ? this.allData.filter(i => i.name.toLowerCase().includes(this.searchQuery.toLowerCase())) : this.allData; },
+
+                pagedData() { return this.filteredData.slice((this.currentPage - 1) * this.pageSize, this.currentPage * this.pageSize); },
+
+                currentSiteOptions() {
+                    const brand = this.brandData.find(b => b.code === this.selectedBrandCode);
+                    return brand ? brand.sites : [];
+                },
+
+                getCurrency() {
+                    const condition = this.selectedStore;
+                    if (condition.includes('_us_') || condition.includes('_ca_')) return '$';
+                    else if (condition.includes('_jp_')) return '¥';
+                    else if (condition.includes('_de_')) return '€';
+                    else return '$';
+                }
+            },
+
+            mounted() {
+                this.loadHistory();
+                this.initEffectListeners();
+            },
+
+            methods: {
+                handleBrandChange() {
+                    this.selectedStore = '';
+                },
+                getStoreLabel() {
+                    for (const brand of this.brandData) {
+                        const site = brand.sites.find(s => s.value === this.selectedStore);
+                        if (site) return site.label;
+                    }
+                    return '未知站点';
+                },
+
+                handleSizeChange(v) { this.pageSize = v; this.currentPage = 1; },
+                handleCurrentChange(v) { this.currentPage = v; },
+                handleFileChange(e) { const f = e.target.files[0]; if (f) { this.fileName = f.name; this.selectedFile = f; } },
+                clearFile() { this.selectedFile = null; this.fileName = ''; },
+
+                // 开始执行
+                async handleStart() {
+                    let ids = [];
+                    // 验证是否选择了站点
+                    if (!this.selectedStore) return this.$message.warning('请先选择品牌和站点！');
+
+                    if (this.activeTab === 'schemeA') {
+                        if (!this.selectedFile) return this.$message.error('选文件');
+                        Papa.parse(this.selectedFile, {
+                            header: true, skipEmptyLines: true,
+                            complete: (res) => {
+                                const idCol = res.meta.fields.find(f => f.toLowerCase() === 'id');
+                                if (!idCol) return this.$message.error('无ID列');
+                                const list = [...new Set(res.data.map(r => r[idCol]).filter(i => i))];
+                                this.saveToHistory(this.fileName, list);
+                                this.executeTask(list);
+                            }
+                        });
+                    } else {
+                        ids = [...new Set(this.manualIds.split('\n').map(s => s.trim()).filter(s => s))];
+                        if (!ids.length) return this.$message.error('输ID');
+                        this.executeTask(ids);
+                    }
+                },
+
+                // 执行查询任务
+                async executeTask(ids) {
+                    this.allData = []; this.loading = true; this.currentPage = 1;
+                    const chunk = 20;
+                    for (let i = 0; i < ids.length; i += chunk) {
+                        const sub = ids.slice(i, i + chunk);
+                        this.progress = Math.round((i / ids.length) * 100);
+                        this.statusText = `正在从 [${this.getStoreLabel()}] 查询: ${i + sub.length}/${ids.length}`;
+                        try {
+                            const res = await $.ajax({
+                                url: API_URL, method: 'POST', contentType: 'application/json',
+                                data: JSON.stringify({
+                                    orderIds: sub,
+                                    storeKey: this.selectedStore
+                                }),
+                                timeout: 45000
+                            });
+                            if (res.results) this.allData.push(...res.results);
+                        } catch (e) { this.$notify.error('批次异常'); }
+                        await new Promise(r => setTimeout(r, 400));
+                    }
+                    this.progress = 100; this.loading = false;
+                },
+
+                // 保存历史记录
+                saveToHistory(n, ids) {
+                    const rec = {
+                        fileName: n, ids: ids,
+                        time: new Date().toLocaleString(),
+                        storeLabel: this.getStoreLabel()
+                    };
+                    this.historyList.unshift(rec);
+                    this.historyList = this.historyList.slice(0, 10);
+                    localStorage.setItem(HISTORY_KEY, JSON.stringify(this.historyList));
+                },
+
+                // 读取历史记录
+                loadHistory() {
+                    const l = localStorage.getItem(HISTORY_KEY);
+                    if (l) this.historyList = JSON.parse(l);
+                },
+
+                // 应用历史记录
+                applyHistory(item) {
+                    this.manualIds = item.ids.join('\n');
+                    this.activeTab = 'schemeB';
+                },
+                buildFullUrl(touch) {
+                    if (!touch || !touch.landingPage) return '-';
+                    try {
+                        const url = new URL(touch.landingPage);
+                        if (touch.source.toLocaleLowerCase() == 'direct') {
+                            return url.toString();
+                        }
+                        // 拼接 UTM 参数
+                        if (touch.source) url.searchParams.set('utm_source', touch.source);
+                        if (touch.medium) url.searchParams.set('utm_medium', touch.medium);
+                        if (touch.campaign) url.searchParams.set('utm_campaign', touch.campaign);
+                        if (touch.content) url.searchParams.set('utm_content', touch.content);
+                        if (touch.term) url.searchParams.set('utm_term', touch.term);
+                        return url.toString();
+                    } catch (e) {
+                        return touch.landingPage; // 如果不是标准 URL，直接返回原值
+                    }
+                },
+
+                // 2. 导出 Excel 主方法
+                exportExcel() {
+                    // --- 准备工作表 1 数据 (概览：只展示 Source 拼接) ---
+                    const sheet1Data = this.allData.map(item => {
+                        // 获取中间路径的 source 数组
+                        const middleSources = item.journey && item.journey.length > 0
+                            ? item.journey.map(step => step.source || 'Unknown').join(' > ')
+                            : '无中间路径';
+
+                        return {
+                            "订单名称": item.name,
+                            "金额": item.amount,
+                            "首次路径 (Source)": item.firstTouch?.source || '-',
+                            "末次路径 (Source)": item.lastTouch?.source || '-',
+                            "中间路径次数": item.journey ? item.journey.length : 0,
+                            "中间路径详情": middleSources
+                        };
+                    });
+
+                    // --- 准备工作表 2 数据 (详细：展示完整链接，动态列) ---
+                    const sheet2Data = this.allData.map(item => {
+                        // 基础字段
+                        const row = {
+                            "订单名称": item.name,
+                            "金额": item.amount,
+                            "首次完整链接": this.buildFullUrl(item.firstTouch),
+                            "末次完整链接": this.buildFullUrl(item.lastTouch),
+                            "中间路径次数": item.journey ? item.journey.length : 0
+                        };
+
+                        // 动态生成中间路径列 (中间路径 1, 中间路径 2...)
+                        if (item.journey && item.journey.length > 0) {
+                            item.journey.forEach((step, index) => {
+                                // 动态 Key 名：中间路径 1, 中间路径 2 ...
+                                row[`中间路径 ${index + 1}`] = this.buildFullUrl(step);
+                            });
+                        }
+
+                        return row;
+                    });
+
+                    // --- 创建 Workbook 并添加两个 Sheet ---
+                    const wb = XLSX.utils.book_new();
+
+                    // 1. 生成 Sheet 1
+                    const ws1 = XLSX.utils.json_to_sheet(sheet1Data);
+                    // 设置列宽 (可选)
+                    ws1['!cols'] = [{ wch: 15 }, { wch: 10 }, { wch: 15 }, { wch: 15 }, { wch: 12 }, { wch: 50 }];
+                    XLSX.utils.book_append_sheet(wb, ws1, "概览 (Source)");
+
+                    // 2. 生成 Sheet 2
+                    const ws2 = XLSX.utils.json_to_sheet(sheet2Data);
+                    // 这里的列宽不好固定，因为中间路径列数不确定，但这行代码能保证前几列好看点
+                    ws2['!cols'] = [{ wch: 15 }, { wch: 10 }, { wch: 40 }, { wch: 40 }, { wch: 12 }];
+                    XLSX.utils.book_append_sheet(wb, ws2, "详情 (Full URL)");
+
+                    // --- 导出文件 ---
+                    XLSX.writeFile(wb, `归因分析报告_${Date.now()}.xlsx`);
+                },
+
+                getMiddleCount(middlePath) {
+                    if (!middlePath || middlePath === '-') return 0;
+                    return middlePath.split('>').length;
+                },
+
+                getMiddleDetail(row) {
+                    if (!row.length) return '无中间路径';
+                    if (row.length > 100) return '路径过长，无法显示';
+                    let detail = row.map(item => item.source).join('>');
+                    return detail || '无中间路径';
+                },
+
+                openJourneyDialog(row) {
+                    this.currentOrder = row;
+                    this.dialogVisible = true;
+                    this.processJourneyData(row);
+                },
+
+                // 处理数据：合并 First + Journey + Last
+                processJourneyData(data) {
+                    const list = [];
+
+                    // 1. 添加首次触点
+                    if (data.firstTouch) {
+                        list.push({
+                            ...data.firstTouch,
+                            _stage: 'First Touch'
+                        });
+                    }
+
+                    // 2. 添加中间路径
+                    if (data.journey && Array.isArray(data.journey)) {
+                        // 后端返回的journey有时可能包含复杂的中间步骤，直接追加
+                        list.push(...data.journey);
+                    }
+
+                    // 3. 添加末次触点 (注意：有时末次可能和首次是同一个，根据业务需求决定是否去重，这里按要求全部展示)
+                    if (data.lastTouch) {
+                        list.push({
+                            ...data.lastTouch,
+                            _stage: 'Last Touch'
+                        });
+                    }
+
+                    this.fullJourneyList = list;
+                },
+
+                // 辅助函数：根据 source 返回 Tag 颜色类型
+                getStepType(source) {
+                    if (!source) return 'info';
+                    const s = source.toLowerCase();
+                    if (s.includes('google')) return 'success';
+                    if (s.includes('facebook') || s.includes('meta')) return 'primary';
+                    if (s === 'direct') return 'info';
+                    return 'warning';
+                },
+
+                // 特效代码
+                handleToggleEffects(val) { if (val) { this.$message.success('已开启'); this.startSnow(); } else { clearInterval(this.snowTimer); } },
+                initEffectListeners() {
+                    window.addEventListener('mousedown', (e) => {
+                        if (!this.showEffects) return;
+                        const span = document.createElement('span');
+                        span.className = 'click-text'; span.innerText = this.words[this.wordIndex];
+                        this.wordIndex = (this.wordIndex + 1) % this.words.length;
+                        span.style.color = '#409EFF'; span.style.left = e.clientX + 'px'; span.style.top = e.clientY + 'px';
+                        document.body.appendChild(span); setTimeout(() => span.remove(), 1200);
+                    });
+                    window.addEventListener('mousemove', (e) => {
+                        if (!this.showEffects || Math.random() > 0.2) return;
+                        const dot = document.createElement('div'); dot.className = 'trail-dot';
+                        dot.style.backgroundColor = `hsl(${Math.random() * 360}, 80%, 70%)`;
+                        dot.style.left = e.clientX + 'px'; dot.style.top = e.clientY + 'px';
+                        document.body.appendChild(dot); setTimeout(() => dot.remove(), 600);
+                    });
+                },
+                startSnow() {
+                    this.snowTimer = setInterval(() => {
+                        if (!this.showEffects) return;
+                        const flake = document.createElement('div'); flake.className = 'snowflake';
+                        const icons = ['❄', '❅', '❆', '✻', '✼'];
+                        flake.innerHTML = icons[Math.floor(Math.random() * icons.length)];
+                        flake.style.left = Math.random() * 100 + 'vw';
+                        flake.style.fontSize = (Math.random() * 10 + 12) + 'px'; flake.style.opacity = Math.random() * 0.7 + 0.3;
+                        const dur = Math.random() * 4 + 5; flake.style.animationDuration = dur + 's';
+                        document.body.appendChild(flake); setTimeout(() => flake.remove(), dur * 1000);
+                    }, 400);
+                },
+            }
+        });
+    </script>
+</body>
+
+</html>
